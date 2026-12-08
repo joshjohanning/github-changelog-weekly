@@ -26,7 +26,7 @@ permissions:
 runs-on: ubuntu-latest
 runs-on-slim: ubuntu-latest
 
-model: auto
+model: router
 engine:
   id: copilot
 timeout-minutes: 20
