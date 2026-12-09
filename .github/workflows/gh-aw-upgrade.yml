@@ -43,7 +43,7 @@ jobs:
           permission-workflows: write
 
       - name: Upgrade agentic workflows
-        uses: joshjohanning/reusable-workflows/gh-aw-upgrade@d64cc81e16fdacec26274d8030889cbfc2db28ee
+        uses: joshjohanning/reusable-workflows/gh-aw-upgrade@05ef0992ab91c95a20e826c40bfdb00db5e87429 # v1.0.0
         with:
           token: ${{ steps.app-token.outputs.token }}
           gh-aw-version: ${{ inputs.version || 'latest' }}
