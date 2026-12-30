@@ -24,8 +24,8 @@ steps:
       from pathlib import Path
       from changelog import URLS, article_id, fetch_article
 
-      match = URLS.search(os.environ.get("COMMENT_BODY", ""))
-      url = match.group().rstrip(".,;:!?") if match else ""
+      candidates = (match.rstrip(".,;:!?") for match in URLS.findall(os.environ.get("COMMENT_BODY", "")))
+      url = next((candidate for candidate in candidates if article_id(candidate)), "")
       result = {"url": url, "status": "invalid"}
       if article_id(url):
           try:

@@ -192,6 +192,10 @@ class ChangelogTests(unittest.TestCase):
                  patch.object(changelog, "fetch_article", side_effect=AssertionError("invalid URL fetched")):
                 exec(script, {})
             self.assertEqual("invalid", json.loads((Path(directory) / "changelog-article.json").read_text())["status"])
+            with patch.dict(os.environ, {"COMMENT_BODY": "/summarize https://example.com/ https://github.blog/changelog/2026-12-21-post"}), \
+                 patch.object(changelog, "fetch_article", return_value="Article text"):
+                exec(script, {})
+            self.assertEqual("ok", json.loads((Path(directory) / "changelog-article.json").read_text())["status"])
         weekly = (ROOT / ".github/workflows/changelog-weekly.md").read_text()
         self.assertIn("admin policy/defaults", weekly)
         self.assertIn("Never infer general availability", weekly)
