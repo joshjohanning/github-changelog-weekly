@@ -18,15 +18,23 @@ An AI agent automatically:
    - **📊 Quick Stats** — Entry count breakdown by category
 4. Auto-closes the previous week's issue
 
+The deterministic preparation step deduplicates dated article URLs across
+`github.blog` and `blog.github.com` while preserving the original links. It
+prefers full RSS content and, for up to 20 entries per run, fetches bounded
+official article text when the feed is incomplete. Highlights flag incomplete
+evidence rather than assuming release or access details.
+
 ### 💬 On-Demand Deep Dives (`/summarize`)
 
 Want a deeper dive on a specific entry? Comment on **any issue in this repo**:
 
 ```
 /summarize https://github.blog/changelog/2026-03-25-some-feature
+/summarize https://blog.github.com/changelog/2026-03-25-some-feature/
 ```
 
-The AI agent will fetch the full post and reply with a detailed comment:
+Both exact official hosts are accepted for dated changelog articles; redirects
+are checked before fetching. The AI agent replies with a detailed comment:
 - **TL;DR** — Executive summary
 - **What Changed** — Technical details and scope
 - **Why It Matters** — Customer impact analysis

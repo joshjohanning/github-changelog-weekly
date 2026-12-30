@@ -41,6 +41,7 @@ steps:
       END_DATE: ${{ github.event.inputs.end_date || '' }}
       DAYS_BACK: ${{ github.event.inputs.days_back || '7' }}
       TZ: America/Chicago
+      PYTHONPATH: .github/scripts
     run: |
       python3 <<'PY'
       import json
@@ -51,6 +52,7 @@ steps:
       from datetime import datetime, timedelta
       from pathlib import Path
       from zoneinfo import ZoneInfo
+      from changelog import article_ids
 
       token = os.environ["GITHUB_TOKEN"]
       repo = os.environ["GITHUB_REPOSITORY"]
@@ -124,10 +126,7 @@ steps:
               "title": title,
               "url": issue["html_url"],
               "end_date": end_date.isoformat(),
-              "covered_urls": sorted(set(re.findall(
-                  r"https://github\.blog/changelog/[^\s)>]+",
-                  issue.get("body", ""),
-              ))),
+              "covered_urls": sorted(article_ids(issue.get("body", ""))),
           }
           break
 
@@ -171,17 +170,19 @@ steps:
       PY
 
   - name: Fetch changelog entries
+    env:
+      PYTHONPATH: .github/scripts
     run: |
       python3 <<'PY'
       import html
       import json
       import re
       import urllib.error
-      import urllib.request
       import xml.etree.ElementTree as ET
       from datetime import date, datetime
       from email.utils import parsedate_to_datetime
       from pathlib import Path
+      from changelog import article_id, fetch_feed, rss_evidence
 
       base = Path("/tmp/gh-aw/agent")
       date_range = json.loads((base / "changelog-date-range.json").read_text())
@@ -189,22 +190,16 @@ steps:
       end = date.fromisoformat(date_range["end_date"])
       covered_urls = set((date_range.get("previous_issue") or {}).get("covered_urls", []))
 
-      def fetch(page):
-          url = "https://github.blog/changelog/feed/"
-          if page > 1:
-              url += f"?paged={page}"
-          req = urllib.request.Request(url, headers={"User-Agent": "GitHub-Changelog-Bot/1.0"})
-          return urllib.request.urlopen(req, timeout=30).read()
-
       def strip_html(value):
           text = re.sub(r"<[^>]+>", " ", value or "")
           return html.unescape(re.sub(r"\s+", " ", text).strip())
 
       entries = {}
       oldest_seen = None
+      article_fetches = 0
       for page in range(1, 101):
           try:
-              raw = fetch(page)
+              raw = fetch_feed(page)
           except urllib.error.HTTPError as err:
               if err.code == 404:
                   break
@@ -214,10 +209,11 @@ steps:
               break
           for item in items:
               link = (item.findtext("link") or "").strip()
-              if not link or link in entries or link in covered_urls:
-                  continue
               published = parsedate_to_datetime(item.findtext("pubDate")).date()
               oldest_seen = published if oldest_seen is None else min(oldest_seen, published)
+              identity = article_id(link)
+              if not identity or identity in entries or identity in covered_urls:
+                  continue
               if not (start <= published <= end):
                   continue
               categories = item.findall("category")
@@ -226,13 +222,20 @@ steps:
                   "Other",
               )
               tags = [c.text for c in categories if c.get("domain") == "changelog-label" and c.text]
-              entries[link] = {
+              summary, evidence_source, evidence_complete = rss_evidence(
+                  item, link, allow_fetch=article_fetches < 20
+              )
+              if evidence_source != "rss_full" and article_fetches < 20:
+                  article_fetches += 1
+              entries[identity] = {
                   "title": strip_html(item.findtext("title")),
                   "link": link,
                   "date": published.isoformat(),
                   "type": entry_type,
                   "tags": tags,
-                  "summary": strip_html(item.findtext("description"))[:1200],
+                  "summary": summary,
+                  "evidence_source": evidence_source,
+                  "evidence_complete": evidence_complete,
               }
           if oldest_seen and oldest_seen < start:
               break
@@ -391,10 +394,10 @@ Two companion files contain deterministic, pre-rendered Markdown:
 - Do NOT fetch the RSS feed yourself. Do NOT use `web-fetch` or `curl` — they are blocked by the sandbox firewall.
 - Do NOT run Python or any other shell command to transform, select, or draft the data. Read the files directly and compose the issue from them.
 - Do NOT invent, guess, or recall any entry, title, URL, date, or tag from memory. Every value you write must come from these files.
-- For the "Copilot & AI Quick Scan" section, `cat /tmp/gh-aw/agent/copilot-ai-section.md` and reproduce its contents **verbatim, in full**. Do not add or remove entries based on your own interpretation.
-- For the "Complete Changelog Reference" section, `cat /tmp/gh-aw/agent/changelog-table.md` and reproduce its contents **verbatim, in full**. Do not regenerate, re-sort, re-word, shorten, sample, or summarize it, and never replace rows with `...`.
+- For the "Copilot & AI Quick Scan" section, paste `/tmp/gh-aw/agent/copilot-ai-section.md` **once, verbatim, in full**, including its heading and details wrapper. Do not add another wrapper or heading.
+- For the "Complete Changelog Reference" section, paste `/tmp/gh-aw/agent/changelog-table.md` **once, verbatim, in full**, under its heading. Do not regenerate, re-sort, re-word, shorten, sample, or summarize it, and never replace rows with `...`.
 - Take the entry counts for the stats line from `total` and `counts_by_type`.
-- Before creating the issue, verify that every `https://github.blog/changelog/...` URL in your issue body appears in `changelog-entries.json`. If any does not, you invented it — remove it and start again from the file.
+- Before creating the issue, verify that every article URL on either `github.blog` or `blog.github.com` in your issue body appears in `changelog-entries.json`. Preserve the source links exactly.
 - When the summary is ready, call the `create_issue` safe-output tool directly. Do not use `noop` merely because a shell command was denied; `noop` is only valid for `mode: noop`.
 
 ## How to Structure the Issue
@@ -432,6 +435,8 @@ For each highlighted entry, write:
 - A **bold title** that links to the changelog post
 - A **2-3 sentence summary** explaining what changed and **why it matters** for customers/the platform
 - The category tags as badges (e.g., `copilot`, `actions`)
+- Preserve source-supported launch stage (including preview), plan and user eligibility, admin policy/defaults, rollout timing, and retention limitations when relevant. Distinguish requirements for different models or audiences. Never infer general availability, eligibility, or "no setup" from the RSS `Release` category or from silence.
+- If `evidence_complete` is false, explicitly flag the highlight as based on incomplete source evidence and avoid unsupported claims. Do not treat an excerpt as proof that a caveat does not exist.
 
 Format example:
 ```

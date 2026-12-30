@@ -12,6 +12,31 @@ permissions:
   contents: read
   issues: read
 
+steps:
+  - name: Fetch requested changelog article
+    env:
+      COMMENT_BODY: ${{ github.event.comment.body }}
+      PYTHONPATH: .github/scripts
+    run: |
+      python3 <<'PY'
+      import json
+      import os
+      from pathlib import Path
+      from changelog import URLS, article_id, fetch_article
+
+      candidates = (match.rstrip(".,;:!?") for match in URLS.findall(os.environ.get("COMMENT_BODY", "")))
+      url = next((candidate for candidate in candidates if article_id(candidate)), "")
+      result = {"url": url, "status": "invalid"}
+      if article_id(url):
+          try:
+              result.update(status="ok", text=fetch_article(url))
+          except (OSError, ValueError):
+              result["status"] = "unavailable"
+      path = Path("/tmp/gh-aw/agent/changelog-article.json")
+      path.parent.mkdir(parents=True, exist_ok=True)
+      path.write_text(json.dumps(result, indent=2) + "\n")
+      PY
+
 tools:
   bash: ["echo", "cat", "head", "tail", "grep", "sed", "python3"]
   github:
@@ -37,24 +62,20 @@ You are an AI assistant that provides detailed summaries of individual GitHub Bl
 
 ## Your Task
 
-1. **Parse the command** from the context: "${{ steps.sanitized.outputs.text }}"
-2. **Extract the URL** — the user will comment something like `/summarize https://github.blog/changelog/2026-03-25-some-title`
-3. **Fetch the post** using `python3` with `urllib.request` (do NOT use `web-fetch` or `curl` — they are blocked by the sandbox firewall):
-   ```python
-   import urllib.request
-   req = urllib.request.Request(url, headers={"User-Agent": "GitHub-Changelog-Bot/1.0"})
-   html = urllib.request.urlopen(req, timeout=15).read().decode("utf-8")
-   ```
-4. **Create a detailed summary** as a comment on the issue
+1. Read `/tmp/gh-aw/agent/changelog-article.json`, prepared from the command by the pre-agent step.
+2. If its `status` is `ok`, summarize its `text` and link to its original `url`. Do not fetch URLs yourself.
+3. If its `status` is `invalid` or `unavailable`, explain the problem politely without guessing the article contents.
+4. **Create a detailed summary** as a comment on the issue.
 
 ## How to Handle the Input
 
-The sanitized text will contain the user's comment. Look for a URL in the format `https://github.blog/changelog/...`. If no valid URL is found, post a helpful comment explaining the expected usage:
+The command accepts dated article URLs on the exact hosts `github.blog` and `blog.github.com`; query strings and trailing slashes are allowed. Other hosts and non-article paths are rejected. If no valid URL is found, post a helpful comment explaining the expected usage:
 
 ```
 👋 To use this command, comment with a changelog URL:
 
 `/summarize https://github.blog/changelog/2026-03-25-example-post`
+`/summarize https://blog.github.com/changelog/2026-03-25-example-post/`
 ```
 
 ## How to Structure the Summary Comment
@@ -101,6 +122,7 @@ _[Read the full post →](URL)_
 
 - Be thorough but scannable — use headers, bullets, and bold text
 - Focus on practical impact, not just feature descriptions
+- Preserve source-supported preview/GA status, eligibility, admin policies and defaults, rollout and retention caveats. Never infer GA from a category or infer that setup is unnecessary from silence.
 - If the URL doesn't point to a GitHub changelog post or can't be fetched, explain that politely
 - Always link back to the original post
 - **Do NOT write to `/tmp/gh-aw/`** — that directory is read-only. Use `/tmp/` directly for any temp files
